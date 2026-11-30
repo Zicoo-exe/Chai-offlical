@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex, nofollow">
+<title>Chai Lounge — Admin</title>
+<style>
+  :root{
+    --bg:#150e09; --panel:#241609; --panel-alt:#2e1b0d; --ink:#f3e8d5; --muted:#c4a98a;
+    --dim:#8d7256; --gold:#d8a63d; --spice:#c34e21; --ok:#7fb069; --line:rgba(243,232,213,0.14);
+  }
+  @media (prefers-color-scheme: light){
+    :root:not([data-theme="dark"]){ --bg:#efe1c6; --panel:#e6d3ac; --panel-alt:#dcc598; --ink:#2b1a0c; --muted:#5b4128; --dim:#7a5c3a; --gold:#8f6310; --line:rgba(43,26,12,0.18); }
+  }
+  *{ box-sizing:border-box; }
+  body{ margin:0; background:var(--bg); color:var(--ink); font-family:system-ui, -apple-system, "Segoe UI", sans-serif; font-size:14px; line-height:1.4; }
+  header{ display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; padding:16px; border-bottom:1px solid var(--line); }
+  header h1{ margin:0; font-size:18px; font-weight:600; }
+  main{ padding:16px; max-width:1200px; margin:0 auto; }
+  button{ font:inherit; cursor:pointer; border-radius:4px; padding:8px 14px; border:1px solid var(--gold); background:transparent; color:var(--ink); }
+  button.primary{ background:var(--gold); color:var(--bg); border-color:var(--gold); font-weight:600; }
+  button.small{ padding:4px 10px; font-size:12px; }
+  button:disabled{ opacity:.6; cursor:wait; }
+  input{ font:inherit; padding:9px 11px; border-radius:4px; border:1px solid var(--line); background:var(--panel); color:var(--ink); width:100%; }
+  .login{ max-width:340px; margin:80px auto; background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:24px; display:flex; flex-direction:column; gap:12px; }
+  .login h2{ margin:0 0 4px; font-size:17px; }
+  .msg{ font-size:13px; color:var(--muted); min-height:1em; margin:0; }
+  .msg.err{ color:var(--spice); }
+  .hidden{ display:none !important; }
+  .boxes{ display:grid; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); gap:12px; margin-bottom:18px; }
+  .box{ background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:14px; }
+  .box .label{ font-size:11px; text-transform:uppercase; letter-spacing:.06em; color:var(--dim); }
+  .box .value{ font-size:24px; font-weight:700; margin-top:4px; color:var(--gold); }
+  .tabs{ display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px; }
+  .tabs button.active{ background:var(--gold); color:var(--bg); border-color:var(--gold); }
+  .filters{ display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:12px; }
+  .filters span{ color:var(--dim); font-size:12px; margin-right:4px; }
+  .table-wrap{ overflow-x:auto; border:1px solid var(--line); border-radius:6px; background:var(--panel); }
+  table{ width:100%; border-collapse:collapse; min-width:720px; }
+  th, td{ text-align:left; padding:9px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th{ font-size:11px; text-transform:uppercase; letter-spacing:.05em; color:var(--dim); background:var(--panel-alt); position:sticky; top:0; }
+  tr:last-child td{ border-bottom:none; }
+  .pill{ display:inline-block; font-size:11px; padding:2px 8px; border-radius:99px; border:1px solid var(--line); color:var(--muted); white-space:nowrap; }
+  .pill.ok{ color:var(--ok); border-color:var(--ok); }
+  .pill.auth{ color:var(--gold); border-color:var(--gold); }
+  .pill.guest{ color:var(--spice); border-color:var(--spice); }
+  .mono{ font-family:ui-monospace, Menlo, Consolas, monospace; font-size:12px; word-break:break-all; }
+  .empty{ padding:24px; text-align:center; color:var(--dim); }
+  .toolbar{ display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px; }
+  .muted{ color:var(--dim); font-size:12px; }
+  dialog{ background:var(--panel); color:var(--ink); border:1px solid var(--line); border-radius:8px; max-width:90vw; max-height:90vh; padding:12px; }
+  dialog img{ max-width:100%; max-height:80vh; display:block; }
+  dialog::backdrop{ background:rgba(0,0,0,.7); }
+  .buyer-card{ margin-bottom:14px; }
+  .buyer-head{ display:flex; flex-direction:column; gap:4px; padding-bottom:10px; margin-bottom:8px; border-bottom:1px solid var(--line); }
+  .buyer-name{ font-size:16px; font-weight:700; color:var(--gold); }
+  .order-row{ display:flex; flex-wrap:wrap; align-items:center; gap:8px; justify-content:space-between; padding:8px 0; border-bottom:1px solid var(--line); }
+  .order-row:last-child{ border-bottom:none; }
+  .order-row .info{ flex:1 1 260px; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Chai Lounge · Admin</h1>
+  <div id="topbar" class="hidden" style="display:flex;gap:8px;align-items:center;">
+    <span class="muted" id="refreshedAt"></span>
+    <button id="refreshBtn" class="small">Refresh</button>
+    <button id="logoutBtn" class="small">Log out</button>
+  </div>
+</header>
+
+<!-- login -->
+<section id="loginView" class="login">
+  <h2>Admin login</h2>
+  <input id="adminPassword" type="password" placeholder="Admin password" autocomplete="current-password">
+  <button id="loginBtn" class="primary">Log in</button>
+  <p id="loginMsg" class="msg"></p>
+</section>
+
+<!-- dashboard -->
+<main id="dashView" class="hidden">
+  <div class="boxes">
+    <div class="box"><div class="label">Accounts (authenticated)</div><div class="value" id="sAccounts">0</div></div>
+    <div class="box"><div class="label">Buyers with a purchase</div><div class="value" id="sBuyers">0</div></div>
+    <div class="box"><div class="label">Paid / proof orders</div><div class="value" id="sPaid">0</div></div>
+    <div class="box"><div class="label">Revenue</div><div class="value" id="sRevenue">₹0</div></div>
+    <div class="box"><div class="label">Unauthenticated buy attempts</div><div class="value" id="sAttempts">0</div></div>
+  </div>
+
+  <div class="tabs" role="tablist">
+    <button class="tab active" data-tab="buyers">Authorised buyers &amp; proof</button>
+    <button class="tab" data-tab="orders">All orders</button>
+    <button class="tab" data-tab="accounts">Authenticated accounts</button>
+    <button class="tab" data-tab="unauth">Unauthenticated users</button>
+  </div>
+
+  <!-- authorised buyers: one box per Discord-logged-in account, with its orders and proof -->
+  <section id="tab-buyers">
+    <p class="muted">Everyone who logged in with Discord, with their Discord ID and the payment proof for each of their orders.</p>
+    <div id="buyersList"></div>
+  </section>
+
+  <!-- orders -->
+  <section id="tab-orders" class="hidden">
+    <div class="filters" id="orderFilters">
+      <span>Show:</span>
+      <button class="small primary" data-filter="all">All</button>
+      <button class="small" data-filter="authenticated">Authenticated buyers</button>
+      <button class="small" data-filter="paid">Paid only</button>
+      <button class="small" data-filter="pending">Pending / unpaid</button>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr>
+          <th>When</th><th>Buyer</th><th>Discord ID</th><th>Item</th><th>Amount</th><th>Method</th><th>Status</th><th>Proof</th>
+        </tr></thead>
+        <tbody id="ordersBody"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- accounts -->
+  <section id="tab-accounts" class="hidden">
+    <div class="table-wrap">
+      <table>
+        <thead><tr>
+          <th>Username</th><th>Discord ID</th><th>Signed up</th><th>Last login</th><th>Orders</th><th>Paid</th><th>Spent</th>
+        </tr></thead>
+        <tbody id="accountsBody"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- unauthenticated -->
+  <section id="tab-unauth" class="hidden">
+    <p class="muted">Visitors who clicked Buy without being logged in. They were asked to sign up or log in, and no order was created.</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>When</th><th>Item</th><th>Browser</th></tr></thead>
+        <tbody id="attemptsBody"></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+
+<dialog id="proofDialog">
+  <div class="toolbar"><span id="proofTitle" class="muted"></span><button id="proofClose" class="small">Close</button></div>
+  <img id="proofImg" alt="Payment proof">
+</dialog>
+
+<script>
+(function(){
+  var TOKEN_KEY = 'chai_admin_token';
+  var state = { data: null, filter: 'all', token: null };
+
+  function $(id){ return document.getElementById(id); }
+  function el(tag, props, text){
+    var n = document.createElement(tag);
+    if (props) Object.keys(props).forEach(function(k){ n.setAttribute(k, props[k]); });
+    if (text !== undefined && text !== null) n.textContent = String(text);
+    return n;
+  }
+  function cell(content){
+    var td = document.createElement('td');
+    if (content instanceof Node) td.appendChild(content); else td.textContent = content == null ? '—' : String(content);
+    return td;
+  }
+  function pill(text, cls){ return el('span', { class: 'pill ' + (cls || '') }, text); }
+  function rupees(paise){ return '₹' + (Number(paise || 0) / 100).toLocaleString('en-IN'); }
+  function when(iso){ return iso ? new Date(iso).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }) : '—'; }
+
+  function loadToken(){ try { return sessionStorage.getItem(TOKEN_KEY); } catch(e){ return null; } }
+  function saveToken(t){ try { t ? sessionStorage.setItem(TOKEN_KEY, t) : sessionStorage.removeItem(TOKEN_KEY); } catch(e){} }
+
+  function api(path, opts){
+    opts = opts || {};
+    opts.headers = Object.assign({ 'Content-Type': 'application/json' }, opts.headers || {});
+    if (state.token) opts.headers.Authorization = 'Bearer ' + state.token;
+    return fetch(path, opts).catch(function(){
+      // "Failed to fetch" means the request never got a response: server down/asleep, or page not opened from the backend
+      throw new Error("Can't reach the server. Open this page from your backend's /admin URL (not as a local file or from another site), and if the backend is on Render's free tier, wait about a minute for it to wake up and try again.");
+    }).then(function(res){
+      return res.json().catch(function(){ return {}; }).then(function(body){
+        if (res.status === 401 && path !== '/api/admin/login') { showLogin('Session expired — log in again.'); throw new Error('expired'); }
+        if (!res.ok) throw new Error(body.error || ('HTTP ' + res.status));
+        return body;
+      });
+    });
+  }
+
+  function showLogin(msg){
+    state.token = null; saveToken(null);
+    $('dashView').classList.add('hidden'); $('topbar').classList.add('hidden');
+    $('loginView').classList.remove('hidden');
+    $('loginMsg').textContent = msg || '';
+    $('loginMsg').className = 'msg' + (msg ? ' err' : '');
+  }
+  function showDash(){
+    $('loginView').classList.add('hidden');
+    $('dashView').classList.remove('hidden'); $('topbar').classList.remove('hidden');
+  }
+
+  function login(){
+    var pw = $('adminPassword').value;
+    if (!pw) { $('loginMsg').textContent = 'Enter the password.'; $('loginMsg').className = 'msg err'; return; }
+    $('loginBtn').disabled = true;
+    api('/api/admin/login', { method: 'POST', body: JSON.stringify({ password: pw }) })
+      .then(function(body){
+        state.token = body.token; saveToken(body.token);
+        $('adminPassword').value = '';
+        showDash(); return refresh();
+      })
+      .catch(function(err){ if (err.message !== 'expired'){ $('loginMsg').textContent = err.message; $('loginMsg').className = 'msg err'; } })
+      .finally(function(){ $('loginBtn').disabled = false; });
+  }
+
+  function refresh(){
+    return api('/api/admin/overview').then(function(d){
+      state.data = d;
+      $('sAccounts').textContent = d.stats.accounts;
+      $('sBuyers').textContent = d.stats.authenticatedBuyers;
+      $('sPaid').textContent = d.stats.paidOrders;
+      $('sRevenue').textContent = rupees(d.stats.revenuePaise);
+      $('sAttempts').textContent = d.stats.unauthenticatedAttempts;
+      $('refreshedAt').textContent = 'Updated ' + new Date().toLocaleTimeString('en-IN');
+      renderBuyers(); renderOrders(); renderAccounts(); renderAttempts();
+    }).catch(function(err){ if (err.message !== 'expired') alert(err.message); });
+  }
+
+  // One box per authorised (Discord-logged-in) account: Discord ID, stats, and each order's proof
+  function renderBuyers(){
+    var wrap = $('buyersList'); wrap.textContent = '';
+    var accounts = state.data.accounts || [];
+    var orders = state.data.orders || [];
+    if (!accounts.length){ wrap.appendChild(el('div', { class: 'empty' }, 'No authorised buyers yet.')); return; }
+    accounts.forEach(function(a){
+      var mine = orders.filter(function(o){ return o.discordUserId === a.discordUserId; });
+      var card = el('div', { class: 'box buyer-card' });
+
+      var head = el('div', { class: 'buyer-head' });
+      head.appendChild(el('div', { class: 'buyer-name' }, '@' + a.username));
+      head.appendChild(el('div', { class: 'mono' }, 'Discord ID: ' + a.discordUserId));
+      head.appendChild(el('div', { class: 'muted' },
+        'Signed up ' + when(a.createdAt) + ' · Last login ' + when(a.lastLoginAt) +
+        ' · Paid ' + a.paidCount + ' of ' + a.orderCount + ' · Spent ' + rupees(a.spentPaise)));
+      card.appendChild(head);
+
+      if (!mine.length) card.appendChild(el('div', { class: 'muted' }, 'No orders yet.'));
+      mine.forEach(function(o){
+        var row = el('div', { class: 'order-row' });
+        var info = el('div', { class: 'info' }, o.itemName + ' · ' + rupees(o.amount) + ' · ' +
+          'Manual QR · ' + when(o.createdAt));
+        row.appendChild(info);
+        row.appendChild(pill(o.status, (o.status === 'fulfilled' || o.status === 'proof_submitted') ? 'ok' : ''));
+        if (o.paymentId) row.appendChild(el('span', { class: 'mono' }, 'Payment ID: ' + o.paymentId));
+
+        if (o.proofUrl){
+          var view = el('button', { class: 'small' }, 'View proof');
+          view.addEventListener('click', function(){ openProof(o.proofUrl, o.itemName + ' · @' + a.username); });
+          row.appendChild(view);
+        } else if (!o.paymentId){
+          row.appendChild(el('span', { class: 'muted' }, 'No proof yet'));
+        }
+
+        if (o.status !== 'fulfilled' && o.status !== 'rejected'){
+          var ok = el('button', { class: 'small primary' }, 'Mark paid');
+          ok.addEventListener('click', function(){ orderAction(o.orderId, 'mark-paid'); });
+          var no = el('button', { class: 'small' }, 'Reject');
+          no.addEventListener('click', function(){ orderAction(o.orderId, 'reject'); });
+          row.appendChild(ok); row.appendChild(no);
+        }
+        card.appendChild(row);
+      });
+      wrap.appendChild(card);
+    });
+  }
+
+  function renderOrders(){
+    var body = $('ordersBody'); body.textContent = '';
+    var rows = (state.data.orders || []).filter(function(o){
+      var paid = o.status === 'fulfilled' || o.status === 'proof_submitted' || !!o.paymentId;
+      if (state.filter === 'authenticated') return o.authenticated;
+      if (state.filter === 'paid') return paid;
+      if (state.filter === 'pending') return !paid;
+      return true;
+    });
+    if (!rows.length){ body.appendChild(emptyRow(8, 'No orders match this filter.')); return; }
+    rows.forEach(function(o){
+      var tr = document.createElement('tr');
+      tr.appendChild(cell(when(o.createdAt)));
+      tr.appendChild(cell(o.authenticated ? el('span', null, '@' + o.username) : pill('Unauthenticated', 'guest')));
+      tr.appendChild(cell(o.discordUserId));
+      tr.appendChild(cell(o.itemName));
+      tr.appendChild(cell(rupees(o.amount)));
+      tr.appendChild(cell('Manual QR'));
+      var statusCls = (o.status === 'fulfilled' || o.status === 'proof_submitted') ? 'ok' : '';
+      tr.appendChild(cell(pill(o.status, statusCls)));
+      var proofCell = document.createElement('td');
+      if (o.paymentId) proofCell.appendChild(el('div', { class: 'mono' }, 'Payment ID: ' + o.paymentId));
+      if (o.proofUrl){
+        var b = el('button', { class: 'small' }, 'View screenshot');
+        b.addEventListener('click', function(){ openProof(o.proofUrl, o.itemName + ' · @' + o.username); });
+        proofCell.appendChild(b);
+      }
+      if (!o.paymentId && !o.proofUrl) proofCell.appendChild(el('span', { class: 'muted' }, 'None yet'));
+      if (o.status !== 'fulfilled' && o.status !== 'rejected'){
+        var ok = el('button', { class: 'small primary' }, 'Mark paid');
+        ok.addEventListener('click', function(){ orderAction(o.orderId, 'mark-paid'); });
+        var no = el('button', { class: 'small' }, 'Reject');
+        no.addEventListener('click', function(){ orderAction(o.orderId, 'reject'); });
+        proofCell.appendChild(ok); proofCell.appendChild(no);
+      }
+      tr.appendChild(proofCell);
+      body.appendChild(tr);
+    });
+  }
+
+  function renderAccounts(){
+    var body = $('accountsBody'); body.textContent = '';
+    var rows = state.data.accounts || [];
+    if (!rows.length){ body.appendChild(emptyRow(7, 'No accounts yet.')); return; }
+    rows.forEach(function(a){
+      var tr = document.createElement('tr');
+      tr.appendChild(cell(el('span', null, '@' + a.username)));
+      tr.appendChild(cell(a.discordUserId));
+      tr.appendChild(cell(when(a.createdAt)));
+      tr.appendChild(cell(when(a.lastLoginAt)));
+      tr.appendChild(cell(a.orderCount));
+      tr.appendChild(cell(a.paidCount));
+      tr.appendChild(cell(rupees(a.spentPaise)));
+      body.appendChild(tr);
+    });
+  }
+
+  function renderAttempts(){
+    var body = $('attemptsBody'); body.textContent = '';
+    var rows = state.data.unauthenticatedAttempts || [];
+    if (!rows.length){ body.appendChild(emptyRow(3, 'No unauthenticated buy attempts.')); return; }
+    rows.forEach(function(a){
+      var tr = document.createElement('tr');
+      tr.appendChild(cell(when(a.createdAt)));
+      tr.appendChild(cell(a.itemName || a.itemId));
+      tr.appendChild(cell(el('span', { class: 'muted' }, (a.userAgent || '').slice(0, 90))));
+      body.appendChild(tr);
+    });
+  }
+
+  function orderAction(orderId, action){
+    api('/api/admin/orders/' + encodeURIComponent(orderId) + '/' + action, { method: 'POST' })
+      .then(function(){ return refresh(); })
+      .catch(function(err){ if (err.message !== 'expired') alert(err.message); });
+  }
+
+  function emptyRow(cols, text){
+    var tr = document.createElement('tr');
+    var td = el('td', { colspan: String(cols), class: 'empty' }, text);
+    tr.appendChild(td); return tr;
+  }
+
+  function openProof(url, title){
+    // <img> can't send the admin header, so fetch the file and show it as a blob
+    fetch(url, { headers: { Authorization: 'Bearer ' + state.token } })
+      .then(function(res){ if (!res.ok) throw new Error('could not load'); return res.blob(); })
+      .then(function(blob){
+        $('proofImg').src = URL.createObjectURL(blob);
+        $('proofTitle').textContent = title;
+        $('proofDialog').showModal();
+      })
+      .catch(function(){ alert('Could not load that screenshot.'); });
+  }
+
+  // tabs + filters
+  document.querySelectorAll('.tab').forEach(function(t){
+    t.addEventListener('click', function(){
+      document.querySelectorAll('.tab').forEach(function(x){ x.classList.remove('active'); });
+      t.classList.add('active');
+      ['buyers','orders','accounts','unauth'].forEach(function(k){
+        $('tab-' + k).classList.toggle('hidden', t.getAttribute('data-tab') !== k);
+      });
+    });
+  });
+  document.querySelectorAll('#orderFilters button').forEach(function(b){
+    b.addEventListener('click', function(){
+      state.filter = b.getAttribute('data-filter');
+      document.querySelectorAll('#orderFilters button').forEach(function(x){ x.classList.toggle('primary', x === b); });
+      renderOrders();
+    });
+  });
+
+  $('loginBtn').addEventListener('click', login);
+  $('adminPassword').addEventListener('keydown', function(e){ if (e.key === 'Enter') login(); });
+  $('refreshBtn').addEventListener('click', refresh);
+  $('logoutBtn').addEventListener('click', function(){ showLogin('Logged out.'); });
+  $('proofClose').addEventListener('click', function(){ $('proofDialog').close(); });
+
+  // resume an existing session if the token still works
+  state.token = loadToken();
+  if (state.token){ showDash(); refresh(); } else { showLogin(''); }
+})();
+</script>
+</body>
+</html>

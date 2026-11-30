@@ -1,0 +1,19 @@
+{
+  "name": "chai-lounge-shop-backend",
+  "version": "1.0.0",
+  "description": "Backend for the Chai Lounge shop: Discord login, manual QR payment proof uploads, admin review, and Discord role granting.",
+  "main": "server.js",
+  "type": "commonjs",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js"
+  },
+  "dependencies": {
+    "express": "^4.19.2",
+    "discord.js": "^14.15.3",
+    "dotenv": "^16.4.5",
+    "cors": "^2.8.5",
+    "helmet": "^7.1.0",
+    "express-rate-limit": "^7.4.0"
+  }
+}
