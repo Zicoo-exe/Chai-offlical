@@ -29,7 +29,7 @@ const helmet = require('helmet');
 const rateLimit = require('express-rate-limit');
 const cors = require('cors');
 const crypto = require('crypto');
-const { Client, GatewayIntentBits, AttachmentBuilder } = require('discord.js');
+const { Client, GatewayIntentBits, AttachmentBuilder, PermissionFlagsBits } = require('discord.js');
 
 const PORT = process.env.PORT || 3000;
 const DB_FILE = 'orders.json';
@@ -126,7 +126,31 @@ const discord = new Client({
     GatewayIntentBits.GuildPresences,
   ],
 });
-discord.once('ready', () => console.log(`Discord bot logged in as ${discord.user.tag}`));
+discord.once('ready', () => {
+  console.log(`Discord bot logged in as ${discord.user.tag}`);
+  checkOrdersChannel();
+});
+
+// Warns in the logs if the bot can't post proofs in the orders channel.
+async function checkOrdersChannel() {
+  const channelId = process.env.ORDERS_CHANNEL_ID;
+  if (!channelId) return console.warn('WARNING: ORDERS_CHANNEL_ID is not set — payment proofs will not reach Discord.');
+  try {
+    const channel = await discord.channels.fetch(channelId);
+    const guild = channel.guild;
+    const me = await guild.members.fetchMe();
+    const perms = channel.permissionsFor(me);
+    const needed = { ViewChannel: 'View Channel', SendMessages: 'Send Messages', AttachFiles: 'Attach Files' };
+    const missing = Object.keys(needed).filter((k) => !perms?.has(PermissionFlagsBits[k]));
+    if (missing.length) {
+      console.warn(`WARNING: the bot is missing ${missing.map((k) => needed[k]).join(', ')} in the orders channel. Fix this in the channel's permissions.`);
+    } else {
+      console.log('Orders channel check OK — the bot can post payment proofs.');
+    }
+  } catch (err) {
+    console.error(`WARNING: the bot cannot access ORDERS_CHANNEL_ID (${channelId}): ${err.message}. Check the ID and that the bot is in the server.`);
+  }
+}
 discord.login(process.env.DISCORD_BOT_TOKEN).catch((err) => {
   console.error('Discord login failed — role granting/member list will not work until this is fixed:', err.message);
 });
@@ -146,6 +170,11 @@ async function grantRole(discordUserId, roleId) {
   const guild = await discord.guilds.fetch(process.env.DISCORD_GUILD_ID);
   const member = await guild.members.fetch(discordUserId);
   await member.roles.add(roleId);
+}
+
+// Fire-and-forget Discord notice for login / authorisation results.
+function notifyAuthorization(text) {
+  notifyOrdersChannel(text).catch((err) => console.error('authorization notice failed:', err.message));
 }
 
 async function notifyOrdersChannel(text, files) {
@@ -243,7 +272,10 @@ app.get('/api/auth/discord/callback', async (req, res) => {
     if (!meRes.ok) return fail('profile');
     const me = await meRes.json();
 
-    if (!(await isGuildMember(me.id))) return fail('not_member');
+    if (!(await isGuildMember(me.id))) {
+      notifyAuthorization(`❌ **Unauthorised** — <@${me.id}> (${me.username}) logged in with Discord but is **not** a member of the server.`);
+      return fail('not_member');
+    }
 
     const users = loadUsers();
     const now = new Date().toISOString();
@@ -256,6 +288,8 @@ app.get('/api/auth/discord/callback', async (req, res) => {
       lastLoginAt: now,
     };
     saveUsers(users);
+
+    notifyAuthorization(`✅ **Authorised** — <@${me.id}> (${me.global_name || me.username}) logged in with Discord and is verified as a server member.`);
 
     const token = createSession({ role: 'user', discordUserId: me.id });
     res.redirect(`${front}#chai_token=${token}`);
@@ -293,6 +327,7 @@ app.post('/api/create-order', (req, res) => {
       userAgent: String(req.headers['user-agent'] || '').slice(0, 200),
     });
     saveAttempts(attempts.slice(-2000));
+    notifyAuthorization(`⚠️ **Unauthorised buy attempt** — a visitor who is not logged in clicked Buy on **${item ? item.name : String(itemId || 'unknown item')}**.`);
     return res.status(401).json({ error: 'login_required' });
   }
 
@@ -344,12 +379,20 @@ app.post('/api/payment-proof', requireUser, async (req, res) => {
     orders[orderId] = order;
     saveOrders(orders);
 
-    await notifyOrdersChannel(
-      `🧾 Payment proof: **${order.itemName}** (₹${(order.amount / 100).toLocaleString('en-IN')}) from <@${order.discordUserId}> (${order.username}) — order ${orderId}`,
-      [new AttachmentBuilder(buffer, { name: storedFile })]
-    );
+    // The proof is already saved and visible in /admin, so a Discord failure
+    // should not make the buyer think their upload failed.
+    let discordNotified = true;
+    try {
+      await notifyOrdersChannel(
+        `🧾 Payment proof: **${order.itemName}** (₹${(order.amount / 100).toLocaleString('en-IN')}) from <@${order.discordUserId}> (${order.username}) — order ${orderId}`,
+        [new AttachmentBuilder(buffer, { name: storedFile })]
+      );
+    } catch (err) {
+      discordNotified = false;
+      console.error('Proof saved, but posting to the orders channel failed:', err.message);
+    }
 
-    res.json({ ok: true, status: order.status });
+    res.json({ ok: true, status: order.status, discordNotified });
   } catch (err) {
     console.error('payment-proof failed:', err);
     res.status(500).json({ error: 'could not send proof' });
