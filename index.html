@@ -1275,9 +1275,10 @@
   })();
 
   // ---- single place to point everything at your deployed backend ----
-  // Set this once your server.js is live (e.g. on Render). Used by both
-  // the members-by-role list below and the shop checkout further down.
-var BACKEND_URL = 'https://api.chailounge.fun';
+  // Uses local backend when opened locally, or your deployed backend online.
+  var BACKEND_URL = (location.protocol === 'file:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')
+    ? 'http://localhost:3000'
+    : (location.hostname.endsWith('.onrender.com') ? location.origin : 'https://api.chailounge.fun');
 
   // live "who's here right now" roster, grouped by Discord role.
   // NOTE: this needs your backend (server.js) running and reachable at
@@ -1414,7 +1415,13 @@ var BACKEND_URL = 'https://api.chailounge.fun';
     }
     function closeAuth(){ authModal.classList.remove('open'); }
 
-    function loginUrl(){ return BACKEND_URL + '/api/auth/discord/login'; }
+    function loginUrl(){
+      var url = BACKEND_URL + '/api/auth/discord/login';
+      if (location.protocol === 'http:' || location.protocol === 'https:') {
+        url += '?return_to=' + encodeURIComponent(location.origin + location.pathname);
+      }
+      return url;
+    }
 
     // Handle the redirect back from Discord: #chai_token=... or #auth_error=...
     (function handleReturn(){
@@ -1435,6 +1442,7 @@ var BACKEND_URL = 'https://api.chailounge.fun';
     })();
 
     function checkSession(){
+      renderNav();
       if (!backendConfigured() || !getToken()){ currentUser = null; renderNav(); return; }
       api('/api/auth/me').then(function(body){
         currentUser = body.user || null;
@@ -1450,6 +1458,7 @@ var BACKEND_URL = 'https://api.chailounge.fun';
     }
 
     if (discordLogin){
+      if (backendConfigured()) discordLogin.href = loginUrl();
       discordLogin.addEventListener('click', function(e){
         e.preventDefault();
         if (!backendConfigured()){ setAuthStatus('Login is not connected yet.'); return; }
