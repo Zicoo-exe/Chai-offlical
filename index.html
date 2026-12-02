@@ -1276,10 +1276,9 @@
 
   // ---- single place to point everything at your deployed backend ----
   // Uses local backend when opened locally, or your deployed backend online.
-  var BACKEND_URL = (location.protocol === 'file:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')
+ var BACKEND_URL = (location.protocol === 'file:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')
     ? 'http://localhost:3000'
-    : (location.hostname.endsWith('.onrender.com') ? location.origin : 'https://api.chailounge.fun');
-
+    : location.origin;
   // live "who's here right now" roster, grouped by Discord role.
   // NOTE: this needs your backend (server.js) running and reachable at
   // BACKEND_URL — role data isn't available from Discord's public widget,
