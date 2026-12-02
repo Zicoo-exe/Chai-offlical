@@ -32,10 +32,10 @@ const crypto = require('crypto');
 const { Client, GatewayIntentBits, AttachmentBuilder, PermissionFlagsBits } = require('discord.js');
 
 const PORT = process.env.PORT || 3000;
-const DB_FILE = 'orders.json';
-const USERS_FILE = 'users.json';
-const SESSIONS_FILE = 'sessions.json';
-const ATTEMPTS_FILE = 'attempts.json';
+const DB_FILE = path.join(__dirname, 'orders.json');
+const USERS_FILE = path.join(__dirname, 'users.json');
+const SESSIONS_FILE = path.join(__dirname, 'sessions.json');
+const ATTEMPTS_FILE = path.join(__dirname, 'attempts.json');
 const UPLOAD_DIR = path.join(__dirname, 'uploads');
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
@@ -126,9 +126,10 @@ const discord = new Client({
     GatewayIntentBits.GuildPresences,
   ],
 });
-discord.once('ready', () => {
+discord.once('clientReady', () => {
   console.log(`Discord bot logged in as ${discord.user.tag}`);
   checkOrdersChannel();
+  ensureGuildCache().catch((err) => console.warn('Initial member cache warm failed:', err.message));
 });
 
 // Warns in the logs if the bot can't post proofs in the orders channel.
@@ -155,10 +156,16 @@ discord.login(process.env.DISCORD_BOT_TOKEN).catch((err) => {
   console.error('Discord login failed — role granting/member list will not work until this is fixed:', err.message);
 });
 
+async function getTargetGuild() {
+  const id = process.env.DISCORD_GUILD_ID;
+  return discord.guilds.cache.get(id) || discord.guilds.fetch(id);
+}
+
 // True only if this Discord user ID is a member of your server.
 async function isGuildMember(discordUserId) {
   try {
-    const guild = await discord.guilds.fetch(process.env.DISCORD_GUILD_ID);
+    const guild = await getTargetGuild();
+    if (guild.members.cache.has(discordUserId)) return true;
     await guild.members.fetch(discordUserId);
     return true;
   } catch {
@@ -167,7 +174,7 @@ async function isGuildMember(discordUserId) {
 }
 
 async function grantRole(discordUserId, roleId) {
-  const guild = await discord.guilds.fetch(process.env.DISCORD_GUILD_ID);
+  const guild = await getTargetGuild();
   const member = await guild.members.fetch(discordUserId);
   await member.roles.add(roleId);
 }
@@ -203,6 +210,8 @@ app.use(
         'script-src': ["'self'", "'unsafe-inline'"],
         'style-src': ["'self'", "'unsafe-inline'", 'https:'],
         'img-src': ["'self'", 'data:', 'blob:', 'https:'],
+        'connect-src': ["'self'", 'https://discord.com', 'https://api.chailounge.fun', 'http://localhost:3000', 'http://127.0.0.1:3000'],
+        'upgrade-insecure-requests': null,
       },
     },
   })
@@ -219,20 +228,100 @@ const adminLoginLimiter = rateLimit({
 });
 app.use('/api/admin/login', adminLoginLimiter);
 
-app.use(cors({ origin: process.env.FRONTEND_ORIGIN || '*' }));
+const allowedOrigins = new Set(
+  [process.env.FRONTEND_ORIGIN, process.env.FRONTEND_URL]
+    .filter(Boolean)
+    .map((u) => { try { return new URL(u).origin; } catch { return u; } })
+);
+app.use(
+  cors({
+    origin(origin, cb) {
+      if (!origin || origin === 'null') return cb(null, true);
+      if (allowedOrigins.size === 0 || allowedOrigins.has(origin)) return cb(null, true);
+      if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) return cb(null, true);
+      return cb(null, false);
+    },
+  })
+);
 
 // 8mb so a phone screenshot fits in the proof upload
 app.use(express.json({ limit: '8mb' }));
 
+// ---------- public website pages (for local / single-server hosting) ----------
+for (const route of ['/', '/index.html']) {
+  app.get(route, (req, res) => res.sendFile(path.join(__dirname, 'index.html')));
+}
+for (const asset of ['chai-lounge.html', 'shop.html', 'chai-lounge-banner.gif']) {
+  app.get(`/${asset}`, (req, res) => res.sendFile(path.join(__dirname, asset)));
+}
+
 // ---------- login with Discord (OAuth2) ----------
-const oauthStates = new Map(); // state -> expiry timestamp
+const oauthStates = new Map(); // state -> { expiresAt, redirectUri, returnTo }
+
+function isLocalRequest(req) {
+  const host = String(req.hostname || '').toLowerCase();
+  return host === 'localhost' || host === '127.0.0.1';
+}
+
+function resolveRedirectUri(req) {
+  if (isLocalRequest(req) && req.get('host')) {
+    return `${req.protocol}://${req.get('host')}/api/auth/discord/callback`;
+  }
+  return normalizeRedirectUri(process.env.DISCORD_REDIRECT_URI);
+}
+
+// DISCORD_REDIRECT_URI must be the callback URL itself, e.g.
+// https://api.chailounge.fun/api/auth/discord/callback. If the whole Discord
+// authorize link is pasted instead, pull the real redirect_uri out of it.
+function normalizeRedirectUri(raw) {
+  const value = String(raw || '').trim();
+  if (!value) return '';
+  if (/discord\.com\/oauth2\/authorize/i.test(value)) {
+    try {
+      const inner = new URL(value).searchParams.get('redirect_uri');
+      if (inner) return inner.trim();
+    } catch {}
+  }
+  return value;
+}
+
+function isAllowedReturnOrigin(origin) {
+  if (allowedOrigins.has(origin)) return true;
+  return /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin);
+}
+
+function resolveReturnUrl(req, candidate) {
+  const fallback = isLocalRequest(req) && req.get('host')
+    ? `${req.protocol}://${req.get('host')}/`
+    : (process.env.FRONTEND_URL || 'http://localhost:3000/');
+  if (!candidate) return fallback;
+  try {
+    const parsed = new URL(String(candidate));
+    if ((parsed.protocol === 'http:' || parsed.protocol === 'https:') && isAllowedReturnOrigin(parsed.origin)) {
+      parsed.hash = '';
+      return parsed.toString();
+    }
+  } catch {}
+  return fallback;
+}
 
 app.get('/api/auth/discord/login', (req, res) => {
+  const clientId = String(process.env.DISCORD_CLIENT_ID || '').trim();
+  const redirectUri = resolveRedirectUri(req);
+  if (!clientId || !redirectUri) {
+    return res.status(503).send('Discord OAuth2 is not configured on the server (missing DISCORD_CLIENT_ID or DISCORD_REDIRECT_URI).');
+  }
+
+  const now = Date.now();
+  for (const [k, v] of oauthStates) if (v.expiresAt < now) oauthStates.delete(k);
+
   const state = crypto.randomBytes(16).toString('hex');
-  oauthStates.set(state, Date.now() + 10 * 60 * 1000);
+  const returnTo = resolveReturnUrl(req, req.query.return_to || req.get('referer'));
+  oauthStates.set(state, { expiresAt: now + 10 * 60 * 1000, redirectUri, returnTo });
+
   const params = new URLSearchParams({
-    client_id: process.env.DISCORD_CLIENT_ID,
-    redirect_uri: process.env.DISCORD_REDIRECT_URI,
+    client_id: clientId,
+    redirect_uri: redirectUri,
     response_type: 'code',
     scope: 'identify',
     state,
@@ -241,15 +330,15 @@ app.get('/api/auth/discord/login', (req, res) => {
 });
 
 app.get('/api/auth/discord/callback', async (req, res) => {
-  const front = process.env.FRONTEND_URL || 'http://localhost:8080/';
+  const { code, state, error } = req.query;
+  const stateEntry = oauthStates.get(String(state || ''));
+  oauthStates.delete(String(state || ''));
+
+  const front = stateEntry?.returnTo || resolveReturnUrl(req, null);
   const fail = (reason) => res.redirect(`${front}#auth_error=${reason}`);
 
-  const { code, state, error } = req.query;
   if (error) return fail('denied');
-
-  const expiry = oauthStates.get(String(state || ''));
-  oauthStates.delete(String(state || ''));
-  if (!code || !expiry || expiry < Date.now()) return fail('expired');
+  if (!code || !stateEntry || stateEntry.expiresAt < Date.now()) return fail('expired');
 
   try {
     const tokenRes = await fetch(`${DISCORD_API}/oauth2/token`, {
@@ -260,7 +349,7 @@ app.get('/api/auth/discord/callback', async (req, res) => {
         client_secret: process.env.DISCORD_CLIENT_SECRET,
         grant_type: 'authorization_code',
         code: String(code),
-        redirect_uri: process.env.DISCORD_REDIRECT_URI,
+        redirect_uri: stateEntry.redirectUri,
       }),
     });
     if (!tokenRes.ok) return fail('token');
@@ -528,13 +617,62 @@ app.get('/api/admin/proof/:orderId', requireAdmin, (req, res) => {
 });
 
 // ---------- live members, grouped by their highest hoisted role ----------
+// GatewayIntents (GuildMembers + GuildPresences) keep guild.members.cache and
+// presences updated automatically after the initial fetch. Never call
+// guild.members.fetch() on every /api/members poll or Discord rate-limits Opcode 8.
+const MEMBER_SYNC_MS = 10 * 60 * 1000;
+const ROLE_SYNC_MS = 60 * 1000;
+const MEMBERS_RESPONSE_TTL_MS = 5000;
+
+let lastMembersFetchAt = 0;
+let lastRolesFetchAt = 0;
+let memberSyncInFlight = null;
+let cachedMembersPayload = null;
+let cachedMembersAt = 0;
+
+async function ensureGuildCache() {
+  if (!discord.isReady()) return null;
+  const guild = await getTargetGuild();
+  const now = Date.now();
+
+  if (now - lastRolesFetchAt > ROLE_SYNC_MS || guild.roles.cache.size === 0) {
+    await guild.roles.fetch();
+    lastRolesFetchAt = Date.now();
+  }
+
+  if (now - lastMembersFetchAt > MEMBER_SYNC_MS) {
+    if (!memberSyncInFlight) {
+      memberSyncInFlight = guild.members
+        .fetch()
+        .then(() => {
+          lastMembersFetchAt = Date.now();
+        })
+        .catch((err) => {
+          // If Discord rate-limits Opcode 8, back off and still serve cached members.
+          lastMembersFetchAt = Date.now() - MEMBER_SYNC_MS + 60 * 1000;
+          console.warn('guild.members.fetch skipped (using cache):', err.message);
+        })
+        .finally(() => {
+          memberSyncInFlight = null;
+        });
+    }
+    await memberSyncInFlight;
+  }
+
+  return guild;
+}
+
 app.get('/api/members', async (req, res) => {
   try {
-    const guild = await discord.guilds.fetch(process.env.DISCORD_GUILD_ID);
-    await guild.members.fetch();
-    const roles = await guild.roles.fetch();
+    const now = Date.now();
+    if (cachedMembersPayload && now - cachedMembersAt < MEMBERS_RESPONSE_TTL_MS) {
+      return res.json(cachedMembersPayload);
+    }
 
-    const hoistedRoles = [...roles.values()]
+    const guild = await ensureGuildCache();
+    if (!guild) return res.status(503).json({ error: 'discord bot starting up' });
+
+    const hoistedRoles = [...guild.roles.cache.values()]
       .filter((r) => r.hoist && r.name !== '@everyone')
       .sort((a, b) => b.position - a.position);
 
@@ -565,12 +703,21 @@ app.get('/api/members', async (req, res) => {
     });
 
     const result = [...groups, fallback].filter((g) => g.members.length > 0);
-    res.json({ groups: result, onlineCount });
+    cachedMembersPayload = { groups: result, onlineCount };
+    cachedMembersAt = Date.now();
+    res.json(cachedMembersPayload);
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'could not fetch members' });
   }
 });
+
+const configuredRedirect = normalizeRedirectUri(process.env.DISCORD_REDIRECT_URI);
+if (!configuredRedirect) {
+  console.warn('WARNING: DISCORD_REDIRECT_URI is empty — Discord login will not work.');
+} else if (!/^https?:\/\/[^/]+\/api\/auth\/discord\/callback$/.test(configuredRedirect)) {
+  console.warn(`WARNING: DISCORD_REDIRECT_URI should be your callback URL (…/api/auth/discord/callback). It is currently "${configuredRedirect}".`);
+}
 
 if (!String(process.env.ADMIN_PASSWORD || '').trim()) {
   console.warn('WARNING: ADMIN_PASSWORD is empty — you will not be able to log in at /admin until it is set.');
