@@ -1,0 +1,7 @@
+.env
+node_modules/
+orders.json
+users.json
+sessions.json
+attempts.json
+uploads/
